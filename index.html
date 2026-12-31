@@ -216,9 +216,9 @@ const groupOf=b=>b.kind!=='bill'?b.kind:b.group&&Object.hasOwn(GROUPS,b.group)?b
 const picks=s=>{const o={};for(const m of Object.values(s.months))for(const t of Object.values(m))if(t?.group&&!(o[t.name.trim().toLowerCase()]?.at>(t.at||0)))o[t.name.trim().toLowerCase()]={g:t.group,at:t.at||0};return o};
 const guessTx=(n,pk)=>pk[n.trim().toLowerCase()]?.g||(/^gas$/i.test(n.trim())?'auto':guess(n));
 const isBuy=r=>r.cents<0&&!r.card&&r.type!=='due'&&!r.sub&&r.kind!=='savings';
-const rowGroup=(s,r,pk)=>{const g=r.type==='bill'?groupOf(s.bills[r.id]):r.group||guessTx(r.name,pk);return Object.hasOwn(GROUPS,g)?g:''};
-// what was spent in a month, counted on the day it was bought whether by cash or card. Card payments are left out, since they pay for things already counted
-function spending(s,rows){const pk=picks(s),by={},on={};let all=0,card=0;for(const r of live(rows))if(isBuy(r)){const g=rowGroup(s,r,pk),c=-r.cents;by[g]=(by[g]||0)+c;all+=c;if(r.on){on[g]=(on[g]||0)+c;card+=c}}
+const rowGroup=(s,r,pk)=>{const g=r.sub?'savings':r.type==='bill'?groupOf(s.bills[r.id]):r.group||guessTx(r.name,pk);return Object.hasOwn(GROUPS,g)?g:''};
+// what was spent or put into savings in a month, counted on the day it was bought whether by cash or card. Card payments are left out, since they pay for things already counted
+function spending(s,rows){const pk=picks(s),by={},on={};let all=0,card=0;for(const r of live(rows))if(r.cents<0&&!r.card&&r.type!=='due'){const g=rowGroup(s,r,pk),c=-r.cents;by[g]=(by[g]||0)+c;all+=c;if(r.on){on[g]=(on[g]||0)+c;card+=c}}
   return {all,card,list:split(by).map(x=>({...x,on:on[x.g]||0}))}}
 const shares=list=>{const by={};for(const b of list){const g=groupOf(b);by[g]=(by[g]||0)+perYear(b)}return split(by)};
 // each category's part, largest first; whole percents that add up to 100
@@ -327,7 +327,7 @@ const folds={share:0,bill:1,subscription:1,savings:1,totals:1,spend:0,cards:1};t
 const fold=(k,title,side,body)=>`<section class="fs" id="fs-${k}"><h2><button id="fold-${k}" data-fold="${k}" aria-expanded="${!!folds[k]}"><span>${title}</span><small>${side}</small>${SVG('M6 9l6 6 6-6')}</button></h2>${folds[k]?body():''}</section>`;
 function foldGo(k){folds[k]=folds[k]?0:1;try{localStorage.setItem('organizer-meta:folds',JSON.stringify(folds))}catch{}render();$('fold-'+k)?.focus({preventScroll:true})}
 const shareRow=(x,c)=>`<div class="row shr"><span class="g">${x.g?GROUPS[x.g]:'Not sorted yet'}${x.on?`<small>${x.on===x.c?'All on cards':fmt(x.on)+' on cards'}</small>`:''}</span><span class="num dim">${fmt(c)}</span><b class="num">${x.p||'<1'}%</b><span class="bar"><i style="width:${x.x.toFixed(1)}%"></i></span></div>`;
-const spendList=rows=>{const o=spending(s,rows);return o.all?fold('spend','Spending by category',fmt(o.all),()=>`${o.list.map(x=>shareRow(x,x.c)).join('')}<p class="cap" style="padding:8px 14px 0;margin:0">Counts everything bought this month, by cash or card. Card payments and savings are left out, so this can differ from the Expenses total above.</p>`):''};
+const spendList=rows=>{const o=spending(s,rows);return o.all?fold('spend','Spending by category',fmt(o.all),()=>`${o.list.map(x=>shareRow(x,x.c)).join('')}<p class="cap" style="padding:8px 14px 0;margin:0">Counts everything bought this month, by cash or card, and money put into savings. Card payments are left out, so this can differ from the Expenses total above.</p>`):''};
 const shareList=all=>{const r=shares(all);return r.length?fold('share','Share of monthly expenses','',()=>r.map(x=>shareRow(x,Math.round(x.c/12))).join('')+aiRow()):''};
 // credit used: what is owed on the cards that have a limit, against those limits
 const usage=c=>{const w=c.filter(x=>x.b.limit>0),o=w.reduce((n,x)=>n+Math.max(0,x.o.cents),0),l=w.reduce((n,x)=>n+x.b.limit,0);return {n:w.length,o,l,p:l?o/l:0}},pc=p=>p>0&&p<.005?'<1%':Math.round(p*100)+'%';
