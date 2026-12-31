@@ -120,6 +120,8 @@ html:root .fs{margin-top:6px}html:root .fs>h2{padding:0}
 .pair>.use{grid-column:1/-1}.pair:has(.use)>div:first-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}.use small{display:block}.use .bar{display:block;margin:4px 0 6px}
 .shr{flex-wrap:wrap;gap:4px 10px;padding-block:9px!important}.shr .bar{flex:0 0 100%;margin:0}.shr>b{min-width:38px;text-align:end}
 @media(max-width:350px){html:root nav button{font-size:10.5px}}
+.pair>div:only-child{gap:12px}.pair>div:only-child>b{flex:none}
+.pair small .chk{display:block;margin-top:2px;font-size:12px;opacity:.85}
 </style></head><body>
 <p id="note" role="status" hidden></p>
 <main id="view"><p>Loading your entries…</p></main>
@@ -192,6 +194,13 @@ function opening(s,m){const k=Object.keys(s.balances).filter(x=>x<=m).sort().pop
 function ledger(s,m){const o=opening(s,m);let c=o?.cents||0;return {open:o,rows:monthRows(s,m).map(r=>({...r,bal:r.skip||r.on?c:(c+=r.cents)})),end:c}}
 // money in and out as the running balance counts it: skipped items and charges on a card are left out
 function totals(rows){const o={in:0,out:0};for(const r of live(rows))if(!r.on)r.cents>0?o.in+=r.cents:o.out-=r.cents;o.net=o.in-o.out;return o}
+// this month against the month before and the average of up to 3 earlier months that have a balance
+// saved in a month = money in minus money out, plus what went into savings (savings entries count as money out)
+function saved(rows){const T=totals(rows);let sv=0;for(const r of live(rows))if(!r.on&&r.cents<0&&(r.kind==='savings'||r.sub))sv-=r.cents;return {net:T.net,sv,saved:T.net+sv}}
+function trend(s,m){const now=saved(ledger(s,m).rows),past=[];
+  for(let i=1;i<=3;i++){const p=addM(m,-i);if(!opening(s,p))break;past.push({m:p,...saved(ledger(s,p).rows)})}
+  if(!past.length)return {now,last:null,avg:null};const n=past.length,avg={n,saved:Math.round(past.reduce((a,x)=>a+x.saved,0)/n)};
+  return {now,last:past[0],avg}}
 function budget(s,m){const by={};for(const r of live(monthRows(s,m)))if(r.cents<0){const k=s.categories[r.cat]?r.cat:'';by[k]=(by[k]||0)-r.cents}return by}
 const perYear=b=>cur(b).cents*EVERY[cur(b).every][1];
 function money(str){const x=String(str).replace(/[$,\s]/g,'');return /^\d*\.?\d{0,2}$/.test(x)&&/\d/.test(x)&&+x<1e9?Math.round(+x*100):null}
@@ -220,6 +229,8 @@ function split(by){
   return r.sort((a,b)=>b.c-a.c)}
 /*END*/
 // The budget tab is set aside for now. Set this to true to bring it back; saved categories are kept.
+// what the app says the balance is at the end of a day: the last entry on or before it, or the month's start
+function balanceOn(s,d){const L=ledger(s,d.slice(0,7));if(!L.open)return null;const p=L.rows.filter(r=>r.date<=d);return p.length?p[p.length-1].bal:L.open.cents}
 const BUDGET=false;
 const $=i=>document.getElementById(i),view=$('view'),dlg=$('dlg');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -229,7 +240,7 @@ const MN=['January','February','March','April','May','June','July','August','Sep
 const mName=m=>MN[+m.slice(5)-1]+' '+m.slice(0,4),md=d=>+d.slice(5,7)+'/'+ +d.slice(8);
 const when=d=>{const n=D(d)-D(today());return n===0?'today':n===1?'tomorrow':n===-1?'yesterday':md(d)+(d.slice(0,4)===today().slice(0,4)?'':'/'+d.slice(0,4))};
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-const s={notes:{},bills:{},months:{},overrides:{},balances:{},categories:{}};
+const s={notes:{},bills:{},months:{},overrides:{},balances:{},categories:{},checks:{}};
 let db=null,ready=false,tab='home',month=today().slice(0,7),nd=null,nq='',sheet=null,pending=null;
 const got={},stale={};
 /* storage: everything stays in this browser on this device. Nothing is sent anywhere. */
@@ -268,7 +279,7 @@ function readBackup(text){let f;try{f=JSON.parse(text)}catch{return null}if(f?.a
     bills:(k,v)=>id(k)&&Object.hasOwn(KIND,v.kind)&&Array.isArray(v.versions)&&v.versions.length&&v.versions.every(ver)&&(v.kind!=='card'||int(cur(v).owed))&&oday(v.end)&&oday(v.owedOn)&&onum(v.owedAt)&&(v.limit===undefined||int(v.limit)&&v.limit>=0)&&str(v.cancel)&&str(v.note)&&str(v.group,40)&&str(v.groupBy,40),
     months:(k,v)=>mon(k)&&isO(v.tx)&&Object.entries(v.tx).every(([i,t])=>id(i)&&(t===null||row(t)&&t.date.slice(0,7)===k)),
     overrides:(k,v)=>{const[a,b,c]=k.split('~');return id(a)&&day(b)&&!c&&(v.cents===undefined||int(v.cents))&&oday(v.date)&&str(v.name)&&str(v.note)},
-    balances:(k,v)=>mon(k)&&int(v.cents)&&str(v.note),categories:(k,v)=>id(k)&&str(v.name)&&int(v.limit)&&onum(v.order)};
+    balances:(k,v)=>mon(k)&&int(v.cents)&&str(v.note),categories:(k,v)=>id(k)&&str(v.name)&&int(v.limit)&&onum(v.order),checks:(k,v)=>k==='last'&&num(v.at)&&Math.abs(v.at)<8e15&&int(v.bank)&&int(v.app)&&(v.fixed===undefined||typeof v.fixed==='boolean')};
   const out={};for(const k of [...Object.keys(s),'lists','items']){const c=f.data[k]??{};if(!isO(c))return null;for(const[i,v]of Object.entries(c))if(!isO(v)||!ok[k](i,v))return null;out[k]=c}
   // a backup from the earlier version holds lists: they come back as notes
   const{lists,items,...data}=out;data.notes={...listNotes(lists,items),...data.notes};
@@ -277,10 +288,7 @@ const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='M
 const hasData=()=>Object.values(s).some(c=>Object.keys(c).length);
 let ask=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;if(tab==='home')render()});addEventListener('appinstalled',()=>{ask=null;if(tab==='home')render()});
 const full=d=>`${+d.slice(5,7)}/${+d.slice(8)}/${d.slice(0,4)}`;
-function saveBackup(){noteSave();const t=today(),name=`organizer-backup-${t}.json`,text=JSON.stringify({app:'organizer',v:1,made:t,data:db.dump()}),file=new File([text],name,{type:'application/json'});
-  const done=()=>{meta('backup',t);close();render();toast('Backup made')};
-  if(IOS&&navigator.canShare?.({files:[file]}))return void navigator.share({files:[file]}).then(done).catch(e=>{if(e?.name!=='AbortError')toast('The backup was not saved. Try again.')});
-  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);done()}
+function saveBackup(){noteSave();const t=today();saveFile(`organizer-backup-${t}.json`,JSON.stringify({app:'organizer',v:1,made:t,data:db.dump()}),'application/json',()=>meta('backup',t))}
 function loadAll(d){micOff();if(nd)clearTimeout(nd.tm);nd=null;for(const k in latest)delete latest[k];db.load(d)}
 const installCard=()=>ALONE||meta('later')?'':IOS?`<section style="margin:0 auto 20px"><h2>Before you start</h2><div class="row"><span class="g"><b>Add this to your Home Screen</b><small>In Safari, tap Share, then Add to Home Screen, and open it from the new icon. The icon keeps its own entries, so do this before typing anything here.</small></span><button class="ed" data-later>Not now</button></div></section>`
   :ask?`<section style="margin:0 auto 20px"><h2>Before you start</h2><div class="row"><span class="g"><b>Install this app</b><small>It gets its own icon and works offline.</small></span><button class="ed" data-install>Install</button></div></section>`:'';
@@ -330,10 +338,17 @@ home(){const t=today(),first=Object.keys(s.balances).sort()[0];const m=first&&fi
   const past=L.rows.filter(r=>r.date<=t),now=past.length?past[past.length-1].bal:L.open?.cents||0;
   const lim=cats().reduce((n,c)=>n+c.limit,0),by=budget(s,m),used=cats().reduce((n,c)=>n+(by[c.id]||0),0);
   const lastD=S(D(t)+14),soon=[...monthRows(s,t.slice(0,7)),...(lastD.slice(0,7)!==t.slice(0,7)?monthRows(s,lastD.slice(0,7)):[])].filter(r=>r.type!=='tx'&&r.kind!=='income'&&!r.skip&&r.date>=t&&r.date<=lastD);
-  return installCard()+(L.open?`<div class="head"><h1 class="cap">Estimated balance at the end of ${mName(m)}</h1>${bigNum(L.end)}<div class="pair"><div><small>Balance ${m>t.slice(0,7)?'at the start':'today'}</small><b>${fmt(m>t.slice(0,7)?L.open.cents:now)}</b></div>${BUDGET?`<div><small>Left in budget</small><b class="${used>lim?'red':''}">${lim?fmt(lim-used):'Not set'}</b></div>`:''}</div></div>`
+  return installCard()+(L.open?`<div class="head"><h1 class="cap">Estimated balance at the end of ${mName(m)}</h1>${bigNum(L.end)}<div class="pair"><div><small>Balance ${m>t.slice(0,7)?'at the start':'today'}${m===t.slice(0,7)?checked():''}</small><b>${fmt(m>t.slice(0,7)?L.open.cents:now)}</b></div>${BUDGET?`<div><small>Left in budget</small><b class="${used>lim?'red':''}">${lim?fmt(lim-used):'Not set'}</b></div>`:''}</div></div>`
    :`<div><h1>My organizer</h1><p>Type the balance you are starting with, and this screen will show what is left each month.</p><button class="btn fill" data-go="monthly">Set starting balance</button></div>`)
   +(L.rows.length?(()=>{const T=totals(L.rows),card=L.rows.some(r=>(r.type==='due'||r.card)&&!r.skip),sav=L.rows.some(r=>(r.kind==='savings'||r.sub)&&!r.skip&&!r.on);return `<section><h2>${mName(m)} totals</h2><div class="row"><span class="g">Income</span><b class="num in">${T.in?fmt(T.in,1):fmt(0)}</b></div><div class="row"><span class="g">Expenses${card||sav?`<small>Includes ${[card&&'card payments',sav&&'savings'].filter(Boolean).join(' and ')}</small>`:''}</span><b class="num red">${T.out?fmt(-T.out,1):fmt(0)}</b></div><div class="row"><b class="g">${T.net<0?'More going out than coming in':T.net>0?'More coming in than going out':'Coming in and going out are equal'}</b><b class="num ${T.net<0?'red':''}">${fmt(Math.abs(T.net))}</b></div></section>`})():'')
-  +`<section><h2>Due in the next 14 days</h2>${soon.map(r=>`<button class="row" ${rowAt(r)}><span class="g">${esc(r.name)}<small class="${r.trial?'red':''}">${r.trial?'Trial ends, first charge ':''}${when(r.date)} · ${r.type==='due'?PAY:ED}</small></span><b class="num">${fmt(-r.cents)}</b></button>`).join('')||'<p class="dim">Nothing is due.</p>'}</section>`+backupRow()},
+  +(L.open?(()=>{const T=trend(s,m),N=T.now,mn=k=>MN[+k.slice(5)-1],amt=n=>`<b class="num ${n<0?'red':'in'}">${n<0?'−':''}${fmt(Math.abs(n))}</b>`,
+    ch=d=>d?`<b class="num ${d>0?'in':'red'}">${fmt(Math.abs(d))} ${d>0?'more':'less'}</b>`:'<b class="num dim">Same</b>',
+    line=(x,k)=>`<div class="row"><span class="g">${k}<small>${x.saved<0?'Short '+fmt(-x.saved):'Saved '+fmt(x.saved)}</small></span>${ch(N.saved-x.saved)}</div>`;
+    return `<section id="trend"><h2>Saving over the months</h2><div class="row"><span class="g">${N.saved<0?'Short in':'Saved in'} ${mn(m)}<small>${N.sv?`${N.net<0?'−':''}${fmt(Math.abs(N.net))} left over + ${fmt(N.sv)} put into savings`:'Income minus expenses'}</small></span>${amt(N.saved)}</div>`
+      +(T.last?line(T.last,'Compared with '+mn(T.last.m))+(T.avg.n>1?line(T.avg,`Compared with ${T.avg.n}-month average`):''):`<p class="dim">Comparisons start once a month before ${mn(m)} has entries.</p>`)+`</section>`})():'')
+  +(balanceOn(s,t)!=null?`<section><h2>Check against your bank</h2><button class="row" data-open="bank"><span class="g">Compare with what your bank says<small>Finds missed or doubled entries · ${ED.replace('Edit','Check')}</small></span><b class="num">${fmt(balanceOn(s,t))}</b></button></section>`:'')
+  +`<section><h2>Due in the next 14 days</h2>${soon.map(r=>`<button class="row" ${rowAt(r)}><span class="g">${esc(r.name)}<small class="${r.trial?'red':''}">${r.trial?'Trial ends, first charge ':''}${when(r.date)} · ${r.type==='due'?PAY:ED}</small></span><b class="num">${fmt(-r.cents)}</b></button>`).join('')||'<p class="dim">Nothing is due.</p>'}</section>`
+  +backupRow()},
 notes(){return nd?`<div class="nt" data-shell="n:${esc(nd.id)}"><div class="top"><button class="link" data-back>‹ All notes</button><div class="tools"><button id="n-mic" aria-label="Dictate" aria-pressed="false">${SVG('M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4')}</button><button id="n-pin" aria-label="Pin to top">${SVG('M9 3h6l-1 7 3 3H7l3-3zM12 13v8')}</button><button id="n-del" aria-label="Delete note">${SVG('M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14')}</button></div></div><small id="n-st" role="status"></small><input id="n-title" aria-label="Title" placeholder="Title" maxlength="200" autocomplete="off" enterkeyhint="next"><textarea id="n-text" aria-label="Note" maxlength="100000" placeholder="Start typing, or tap the microphone."></textarea></div>`
    :`<div data-shell="nl"><div class="head"><div class="top"><h1>Notes</h1><button class="btn" data-new>New note</button></div></div><input id="nq" type="search" aria-label="Search notes" placeholder="Search" autocomplete="off" enterkeyhint="search" value="${esc(nq)}"><div id="nl"></div></div>`},
 monthly(){const L=ledger(s,month),t=today(),T=totals(L.rows),card=L.rows.some(r=>(r.type==='due'||r.card)&&!r.skip),sav=L.rows.some(r=>(r.kind==='savings'||r.sub)&&!r.skip&&!r.on);let mark=false;const pk=picks(s),rows=L.rows.map(r=>{const sm=()=>`<small>${[r.type==='due'?'Amount due':r.card?'Card payment':r.type==='bill'&&r.kind!=='savings'?KIND[r.kind]:r.kind==='savings'||r.sub?'Savings'+(r.sub&&r.sub!==r.name?': '+esc(r.sub):''):'',r.type==='tx'&&isBuy(r)?GROUPS[rowGroup(s,r,pk)]||'':'',r.skip?'skipped':r.changed?'changed this time':'',r.src?esc((r.on?'on ':'')+srcName(r.src)):'',BUDGET?esc(s.categories[r.cat]?.name||''):'',r.type==='due'?PAY:ED].filter(Boolean).join(' · ')}</small>`;let x='';if(!mark&&month===t.slice(0,7)&&r.date>t){mark=true;x='<div class="today">Still to come</div>'}
@@ -440,13 +455,34 @@ bill(id){const b=s.bills[id],o=structuredClone(b),t=today(),past=occ(b,b.version
 cat(id){const o={...s.categories[id]};del('categories/'+id);toast('Category deleted','Undo',()=>put('categories/'+id,o))},
 occ(key){const p='overrides/'+key,o=s.overrides[key];if(o?.skip){const{skip,...x}=o;Object.keys(x).length?put(p,x):del(p);toast('Back in this month')}else{put(p,{...o,skip:true});toast('Skipped this time only','Undo',()=>o?put(p,o):del(p))}}
 };
+// every Monthly row from the first month with a balance or entry through next month, oldest first
+// the last bank check, shown under Balance today: checks/last = {at, bank, app, fixed}
+function checked(){const c=s.checks.last;if(!c?.at)return '';const d=new Date(c.at),dt=d.toDateString()===new Date().toDateString()?'today':d.toLocaleDateString([],{month:'short',day:'numeric'}),tm=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),df=c.bank-c.app;
+  return `<span class="chk">Checked with your bank ${dt} at ${tm} · ${c.fixed?'adjusted to match':df?`${fmt(Math.abs(df))} ${df>0?'more':'less'} at the bank`:'matched'}</span>`}
+function toCsv(){const ks=[...Object.keys(s.balances),...Object.keys(s.months)].sort(),t=today().slice(0,7);const out=[['Date','Item','Type','Amount','Balance','Paid from or to','Comment']];
+  const q=v=>{v=String(v??'');if(/^[=+@\t]/.test(v)||(/^-/.test(v)&&!/^-?\d/.test(v)))v="'"+v;return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  if(ks.length)for(let m=ks[0];m<=addM(t,1);m=addM(m,1)){const L=ledger(s,m);if(L.open&&(L.open.typed||m===ks[0]))out.push([m+'-01','Starting balance',L.open.typed?'Typed in':'Carried over','',plain(L.open.cents),'',s.balances[m]?.note||'']);
+    for(const r of L.rows)out.push([r.date,r.name,r.skip?'Skipped':r.type==='due'?'Card amount due':r.card?'Card payment':r.kind==='savings'||r.sub?'Savings':r.type==='bill'?KIND[r.kind]:r.cents>0?'Income':'Purchase',r.skip?'0':plain(r.cents),r.on?'':plain(r.bal),r.src?(r.on?'On ':'')+srcName(r.src):'',r.note||''])}
+  return '\ufeff'+out.map(x=>x.map(q).join(',')).join('\r\n')+'\r\n'}
+function saveFile(name,text,type,after){const file=new File([text],name,{type}),done=()=>{after?.();close();render();toast('Saved '+name)};
+  if(IOS&&navigator.canShare?.({files:[file]}))return void navigator.share({files:[file]}).then(done).catch(e=>{if(e?.name!=='AbortError')toast('The file was not saved. Try again.')});
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);done()}
 const O={
-backup(){show('Back up or restore',`<p style="margin:0">Your entries live only on this device. If you lose it, or clear its website data, a backup is the only way to get them back. Keep the file somewhere private, since it is not locked.</p><div class="acts">${btn('b-save','Save a backup','fill')+btn('b-load','Restore from a backup')}</div><input type="file" id="b-file" accept=".json,application/json" hidden>`);
-  on('b-save',saveBackup);on('b-load',()=>$('b-file').click());$('b-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const b=f.size<2e7?readBackup(await f.text().catch(()=>'')):null;if(!dlg.open)return;
+backup(){show('Back up or restore',`<p style="margin:0">Your entries live only on this device. If you lose it, or clear its website data, a backup is the only way to get them back. Keep the file somewhere private, since it is not locked.</p><div class="acts">${btn('b-save','Save a backup','fill')+btn('b-load','Restore from a backup')+btn('b-csv','Save a spreadsheet (.csv)')}</div><small>The spreadsheet lists every entry with the running balance, for Excel, Numbers or Google Sheets. It can’t be restored from.</small><input type="file" id="b-file" accept=".json,application/json" hidden>`);
+  on('b-save',saveBackup);on('b-csv',()=>saveFile(`organizer-entries-${today()}.csv`,toCsv(),'text/csv'));on('b-load',()=>$('b-file').click());$('b-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const b=f.size<2e7?readBackup(await f.text().catch(()=>'')):null;if(!dlg.open)return;
     if(!b){e.target.value='';dlg.querySelector('.err').textContent='That is not a working organizer backup. Nothing was changed.';return}
     const n=k=>Object.keys(b.data[k]).length,tx=Object.values(b.data.months).reduce((c,m)=>c+Object.values(m.tx).filter(Boolean).length,0);
     show('Replace your entries?',`<p style="margin:0">This backup${b.made?' from '+full(b.made):''} replaces everything on this device now. It holds:</p><p style="margin:0">Notes: ${n('notes')}<br>Expenses, repeating income and cards: ${n('bills')}<br>Transactions: ${tx}</p><div class="acts">${btn('b-go','Replace everything','warn')}</div>`);
     on('b-go',()=>{noteSave();const old=db.dump();close();try{loadAll(b.data);toast('Backup restored','Undo',()=>loadAll(old))}catch{toast('There is not enough storage. Nothing was changed.')}})}},
+bank(){const t=today(),app=balanceOn(s,t);if(app==null)return close();
+  show('Check against your bank',`<p style="margin:0">The app shows <b class="num">${fmt(app)}</b> at the end of today. Type the balance your bank shows right now.</p>`+F.cash('f-amt','Bank balance',null)+F.chk('f-neg','It is below zero (overdrawn)',false)+'<div id="bk" class="row" hidden></div><small id="bk-why" hidden>A difference usually means an entry was missed or added twice, or something is still pending at the bank. Look through this month in Monthly first. If you can’t find it, add an adjustment so the app matches your bank.</small>'+F.chk('f-fix','Add an adjustment today so the app matches',false),
+   ()=>{const c=money(val('f-amt'));if(c==null)return 'Enter what your bank shows, like 2450.17.';const bank=$('f-neg').checked?-c:c,d=bank-app,fix=!!d&&$('f-fix').checked;put('checks/last',{at:Date.now(),bank,app,fixed:fix});if(!d){toast('The app matches your bank');return}
+     if(!$('f-fix').checked){toast(`${fmt(Math.abs(d))} difference. Nothing was changed.`);return}
+     const m=t.slice(0,7);putTx(m,uid(),{name:'Balance adjustment',cents:d,date:t,cat:'',src:'checking',group:'other',note:`Bank showed ${fmt(bank)}, the app showed ${fmt(app)}`,at:Date.now()});toast('Adjustment added. The app now matches your bank.')});
+  const sync=()=>{const c=money(val('f-amt')),b=$('bk'),w=$('bk-why'),fx=$('f-fix').closest('label');if(c==null){b.hidden=w.hidden=fx.hidden=true;return}const d=($('f-neg').checked?-c:c)-app;b.hidden=false;
+    b.innerHTML=d?`<span class="g">${d>0?'Your bank has more':'Your bank has less'}</span><b class="num ${d>0?'in':'red'}">${fmt(Math.abs(d))}</b>`:'<span class="g">The app matches your bank</span><b class="num in">✓</b>';w.hidden=fx.hidden=!d;if(!d)$('f-fix').checked=false;
+    fx.lastChild.textContent=` Add a ${fmt(d,1)} adjustment today so the app matches`};
+  dlg.querySelector('.btn.fill').textContent='Done';$('f-amt').oninput=sync;dlg.querySelector('form').onchange=sync;sync()},
 add(){show('Add',`<div class="acts">${btn('a-note','Note')+btn('a-buy','Purchase, income or savings')+btn('a-bill','Expense')+(cards().length?btn('a-pay','Credit card payment'):'')+btn('a-card','New credit card')}</div>`);
   on('a-note',()=>{close();noteGo()});on('a-buy',()=>open('tx'));on('a-bill',()=>open('bill'));on('a-card',()=>open('card'));on('a-pay',()=>open('pay'))},
 tx(id,m){if(id&&s.months[m]?.[id]?.card)return O.pay(id,m);const t=id&&s.months[m]?.[id],td=today(),base=tab==='monthly'||tab==='budget'?month:td.slice(0,7),fr=t?[]:frequent();
