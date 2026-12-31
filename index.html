@@ -118,6 +118,7 @@ html:root{--ground:light-dark(#f0f1f5,#000);--bg:light-dark(#fff,#1c1c1e);--soft
 .fs>h2 svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transform:rotate(-90deg)}.fs>h2 [aria-expanded=true] svg{transform:none}
 html:root .fs{margin-top:6px}html:root .fs>h2{padding:0}
 .pair>.use{grid-column:1/-1}.pair:has(.use)>div:first-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}.use small{display:block}.use .bar{display:block;margin:4px 0 6px}
+.shr>b.g{text-align:start!important}.pct{margin-bottom:8px}.pct button{min-height:44px;border-radius:8px;text-align:center;font-size:14px;color:var(--dim)}.pct [aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgb(0 0 0/.15)}
 .shr{flex-wrap:wrap;gap:4px 10px;padding-block:9px!important}.shr .bar{flex:0 0 100%;margin:0}.shr>b{min-width:38px;text-align:end}
 @media(max-width:350px){html:root nav button{font-size:10.5px}}
 .pair>div:only-child{gap:12px}.pair>div:only-child>b{flex:none}
@@ -219,7 +220,10 @@ const isBuy=r=>r.cents<0&&!r.card&&r.type!=='due'&&!r.sub&&r.kind!=='savings';
 const rowGroup=(s,r,pk)=>{const g=r.sub?'savings':r.type==='bill'?groupOf(s.bills[r.id]):r.group||guessTx(r.name,pk);return Object.hasOwn(GROUPS,g)?g:''};
 // what was spent or put into savings in a month, counted on the day it was bought whether by cash or card. Card payments are left out, since they pay for things already counted
 function spending(s,rows){const pk=picks(s),by={},on={};let all=0,card=0;for(const r of live(rows))if(r.cents<0&&!r.card&&r.type!=='due'){const g=rowGroup(s,r,pk),c=-r.cents;by[g]=(by[g]||0)+c;all+=c;if(r.on){on[g]=(on[g]||0)+c;card+=c}}
-  return {all,card,list:split(by).map(x=>({...x,on:on[x.g]||0}))}}
+  return {all,card,by,list:split(by).map(x=>({...x,on:on[x.g]||0}))}}
+// the same categories as a part of the month's income, with what is left of it
+function ofIncome(o,inc){const left=inc-o.all,a=left>0?split({...o.by,left}):o.list.map(x=>({...x,x:x.c/inc*100,p:Math.round(x.c/inc*100)}));
+  return {left,rows:o.list.map(x=>({...a.find(y=>y.g===x.g),on:x.on})),rest:a.find(y=>y.g==='left')}}
 const shares=list=>{const by={};for(const b of list){const g=groupOf(b);by[g]=(by[g]||0)+perYear(b)}return split(by)};
 // each category's part, largest first; whole percents that add up to 100
 function split(by){
@@ -326,8 +330,14 @@ const sortAll=()=>{},autoSort=()=>{},aiRow=()=>'';
 const folds={share:0,bill:1,subscription:1,savings:1,totals:1,spend:0,cards:1};try{const f=JSON.parse(localStorage.getItem('organizer-meta:folds'))||{};for(const k in folds)if(k in f)folds[k]=f[k]?1:0}catch{}
 const fold=(k,title,side,body)=>`<section class="fs" id="fs-${k}"><h2><button id="fold-${k}" data-fold="${k}" aria-expanded="${!!folds[k]}"><span>${title}</span><small>${side}</small>${SVG('M6 9l6 6 6-6')}</button></h2>${folds[k]?body():''}</section>`;
 function foldGo(k){folds[k]=folds[k]?0:1;try{localStorage.setItem('organizer-meta:folds',JSON.stringify(folds))}catch{}render();$('fold-'+k)?.focus({preventScroll:true})}
-const shareRow=(x,c)=>`<div class="row shr"><span class="g">${x.g?GROUPS[x.g]:'Not sorted yet'}${x.on?`<small>${x.on===x.c?'All on cards':fmt(x.on)+' on cards'}</small>`:''}</span><span class="num dim">${fmt(c)}</span><b class="num">${x.p||'<1'}%</b><span class="bar"><i style="width:${x.x.toFixed(1)}%"></i></span></div>`;
-const spendList=rows=>{const o=spending(s,rows);return o.all?fold('spend','Spending by category',fmt(o.all),()=>`${o.list.map(x=>shareRow(x,x.c)).join('')}<p class="cap" style="padding:8px 14px 0;margin:0">Counts everything bought this month, by cash or card, and money put into savings. Card payments are left out, so this can differ from the Expenses total above.</p>`):''};
+const shareRow=(x,c)=>`<div class="row shr"><span class="g">${x.g?GROUPS[x.g]:'Not sorted yet'}${x.on?`<small>${x.on===x.c?'All on cards':fmt(x.on)+' on cards'}</small>`:''}</span><span class="num dim">${fmt(c)}</span><b class="num">${x.p||'<1'}%</b><span class="bar"><i style="width:${Math.min(100,x.x).toFixed(1)}%"></i></span></div>`;
+let pctOf='income';try{if(localStorage.getItem('organizer-meta:pct')==='spending')pctOf='spending'}catch{}
+function pctGo(k){pctOf=k;try{localStorage.setItem('organizer-meta:pct',k)}catch{}render();$('pct-'+k)?.focus({preventScroll:true})}
+const spendList=rows=>{const o=spending(s,rows);if(!o.all)return '';const inc=totals(rows).in,by=inc&&pctOf==='income',I=by&&ofIncome(o,inc);
+  return fold('spend','Spending by category',fmt(o.all),()=>(inc?`<div class="seg pct" role="group" aria-label="Show percentages of">${[['income','% of income'],['spending','% of spending']].map(([k,n])=>`<button id="pct-${k}" data-pct="${k}" aria-pressed="${pctOf===k}">${n}</button>`).join('')}</div>`:'')
+    +(by?I.rows:o.list).map(x=>shareRow(x,x.c)).join('')
+    +(by&&I.left>0?`<div class="row shr"><b class="g">Left from income</b><span class="num dim">${fmt(I.left)}</span><b class="num in">${I.rest.p||'<1'}%</b></div>`:by&&I.left<0?`<div class="row shr"><b class="g">More than your income by</b><b class="num red">${fmt(-I.left)}</b></div>`:'')
+    +`<p class="cap" style="padding:8px 14px 0;margin:0">${by?`Percent of this month’s ${fmt(inc)} income. `:inc?'':'Add income this month to see percentages of income. '}Card purchases count when you buy, not when you pay the card, so this can differ from the totals above.</p>`)};
 const shareList=all=>{const r=shares(all);return r.length?fold('share','Share of monthly expenses','',()=>r.map(x=>shareRow(x,Math.round(x.c/12))).join('')+aiRow()):''};
 // credit used: what is owed on the cards that have a limit, against those limits
 const usage=c=>{const w=c.filter(x=>x.b.limit>0),o=w.reduce((n,x)=>n+Math.max(0,x.o.cents),0),l=w.reduce((n,x)=>n+x.b.limit,0);return {n:w.length,o,l,p:l?o/l:0}},pc=p=>p>0&&p<.005?'<1%':Math.round(p*100)+'%';
@@ -554,7 +564,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if('x'in d)return close();if(b.id==='fab')return open('add');if(d.go)return go(d.go);if(!ready||dlg.contains(b))return;
   if(d.mon){month=addM(month,+d.mon);return render()}
   if(d.open)return open(d.open,d.arg||undefined,d.name);
-  if(d.fold)return foldGo(d.fold);
+  if(d.fold)return foldGo(d.fold);if(d.pct)return pctGo(d.pct);
   if('sort'in d)return sortAll();
   if(d.note)noteGo(d.note);else if('new'in d)noteGo();else if('back'in d){noteShut();render();view.scrollTop=0}
   else if(d.tx)open('tx',d.tx,d.m);else if(d.due)open('pay',undefined,undefined,d.due,d.d);else if(d.occ)open('occ',d.occ,d.m)});
