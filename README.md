@@ -25,3 +25,16 @@ If it opens inside another app, copy the link and paste it into Chrome.
 4. Open it from the new icon. If it isn't on your home screen, look in your app list.
 
 Your entries stay on your phone and I can't see them. Save a backup now and then from the bottom of the Home tab. Clearing browser's data for this site erases everything.
+
+===============================================================
+
+Update 12/30/2026 20:26 PM:
+
+"Add bill or subscription" is now "Add Expense", with Bill, Subscription or Savings.
+Savings has General, HYSA, Brokerage, HSA, IRA and Others, for repeating and one-time entries.
+Every form has an optional Comments box.
+The Bills tab is now called Expenses.
+Home says "Estimated balance at the end of [month]".
+Monthly ends with income, expenses and the difference for the month.
+Notes replaced Lists, with separate notes like iPhone Notes, plus typing and dictation.
+The new icon is a blue planner on yellow, with image files for iPhone and Windows.
