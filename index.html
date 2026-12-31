@@ -2,7 +2,12 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>My organizer</title>
-<meta name="claude:search" content="A personal organizer app with five tabs: home, monthly transactions, bills, subscriptions and savings, credit cards, and notes. You type entries by hand, and scheduled bills flow into a month-by-month ledger with a running balance. Clean layout with small text, white rounded groups on a light gray page and blue accents, made for a phone. Also a notes app, checkbook register and subscription tracker.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Bills, savings, credit cards, notes and a monthly balance, kept on your own device.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f0f1f5" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Organizer">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#111214);--ink:light-dark(#16181d,#f1f2f4);--dim:light-dark(#686d76,#9ba1ab);--line:light-dark(#e6e8eb,#2a2d32);--soft:light-dark(#f3f4f6,#1d1f23);--red:light-dark(#c8232c,#ff6b72);--acc:light-dark(#1f5fd0,#79a9ff);--on:light-dark(#fff,#111214)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -71,7 +76,7 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc);flex:none;ma
 #toast{position:fixed;left:16px;right:78px;bottom:calc(64px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);font-size:14px;border-radius:12px;padding:3px 14px;display:flex;align-items:center;gap:12px;justify-content:space-between;min-height:50px;z-index:3;max-width:480px}#toast .link{color:inherit;font-weight:600}
 #note{background:var(--red);color:var(--on);padding:8px 16px;font-size:14px;margin:0}[hidden]{display:none!important}
 @media(min-width:800px){nav{inset:0 auto 0 0;width:88px;border-top:0;border-right:1px solid var(--line);grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:1fr;grid-auto-rows:64px;align-content:start;padding-top:8px}body{padding-left:88px}#fab{right:28px;bottom:28px}#toast{left:112px;bottom:28px}dialog{margin:auto;border-radius:16px}}
-/* look: white groups on a gray page (Eric, 2026-12-30). html:root lifts these above the base rules */
+/* look: white groups on a gray page. html:root lifts these above the base rules */
 html:root{
  & nav{padding-right:60px}
  & #fab{right:10px;bottom:calc(4px + env(safe-area-inset-bottom,0px));width:44px;height:44px;min-height:44px;box-shadow:none;font-size:24px;z-index:3}
@@ -199,6 +204,60 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const s={notes:{},bills:{},months:{},overrides:{},balances:{},categories:{}};
 let db=null,ready=false,tab='home',month=today().slice(0,7),nd=null,nq='',sheet=null,pending=null;
 const got={},stale={};
+/* storage: everything stays in this browser on this device. Nothing is sent anywhere. */
+const PRE='organizer:',META='organizer-meta:';
+function localDb(){const L=window.localStorage,subs={};L.setItem(META+'test','1');L.removeItem(META+'test');
+  const paths=k=>Object.keys(L).filter(x=>x.startsWith(PRE+k+'/')),get=p=>{try{return JSON.parse(L.getItem(PRE+p))}catch{return null}};
+  const snap=k=>{const docs=[];for(const x of paths(k)){const p=x.slice(PRE.length),v=get(p);if(v)docs.push({id:p.slice(k.length+1),data:()=>v})}return {docs,empty:!docs.length,metadata:{fromCache:false}}};
+  const tell=k=>subs[k]?.(snap(k)),full=()=>({code:'quota_exceeded'});
+  const write=(p,v)=>{try{L.setItem(PRE+p,JSON.stringify(v))}catch{throw full()}tell(p.split('/')[0])};
+  const raw=k=>Object.fromEntries(snap(k).docs.map(d=>[d.id,d.data()]));
+  // lists from the earlier version become notes, once; the old lists stay in storage untouched
+  if(!meta('lists-moved')){const m=listNotes(raw('lists'),raw('items'));let ok=true;for(const i in m)if(!get('notes/'+i))try{L.setItem(PRE+'notes/'+i,JSON.stringify(m[i]))}catch{ok=false}if(ok)meta('lists-moved','1')}
+  addEventListener('storage',e=>{if(e.key===null)Object.keys(subs).forEach(tell);else if(e.key.startsWith(PRE))tell(e.key.slice(PRE.length).split('/')[0])});
+  return {collection:k=>({onSnapshot(f){subs[k]=f;tell(k)}}),
+    doc:p=>({async set(v){write(p,v)},async delete(){L.removeItem(PRE+p);tell(p.split('/')[0])},async get(){return {exists:!!get(p),metadata:{fromCache:false}}},
+      // only the months use update: each row is replaced whole, and an empty row is removed
+      async update(v){const tx={...get(p)?.tx,...v.tx};for(const i in tx)if(!tx[i])delete tx[i];write(p,{tx})}}),
+    dump(){return Object.fromEntries(Object.keys(s).map(k=>[k,raw(k)]))},
+    load(all){const mine=x=>Object.keys(s).some(k=>x.startsWith(PRE+k+'/')),old=Object.keys(L).filter(mine).map(x=>[x,L.getItem(x)]);old.forEach(([x])=>L.removeItem(x));
+      try{for(const k in all)for(const i in all[k])L.setItem(PRE+k+'/'+i,JSON.stringify(all[k][i]))}
+      catch{Object.keys(L).filter(mine).forEach(x=>L.removeItem(x));old.forEach(([x,v])=>L.setItem(x,v));throw full()}
+      Object.keys(subs).forEach(tell)}}}
+const meta=(k,v)=>{try{return v===undefined?localStorage.getItem(META+k)||'':(localStorage.setItem(META+k,v),v)}catch{return ''}};
+function listNotes(ls,its){const out={},t=Date.now();Object.entries(ls).sort((a,b)=>(a[1].order||0)-(b[1].order||0)).forEach(([id,l],n)=>{
+    const a=Object.values(its).filter(i=>i.list===id).sort((x,y)=>!!x.done-!!y.done||(x.order||0)-(y.order||0));
+    out['list-'+id.slice(0,70)]={text:[l.name,...a.map(i=>(i.done?'✓ ':'• ')+i.text+(i.due?' (due '+full(i.due)+')':''))].join('\n'),at:t-n,made:t-n,pin:false}});
+  return out}
+/* backup file: checked field by field, so a damaged or altered file cannot get in */
+function readBackup(text){let f;try{f=JSON.parse(text)}catch{return null}if(f?.app!=='organizer'||f.v!==1||!f.data)return null;
+  const isO=x=>x&&typeof x==='object'&&!Array.isArray(x),str=(x,n=2000)=>x==null||typeof x==='string'&&x.length<=n,num=x=>Number.isFinite(x),onum=x=>x==null||num(x),
+    int=x=>Number.isSafeInteger(x),day=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(x)&&S(D(x))===x,oday=x=>x==null||x===''||day(x),mon=x=>/^\d{4}-(0[1-9]|1[0-2])$/.test(x),id=x=>/^[\w-]{1,80}$/.test(x)&&x!=='__proto__';
+  const row=t=>isO(t)&&str(t.name)&&t.name&&int(t.cents)&&day(t.date)&&['cat','src','card','sub','note'].every(k=>str(t[k]))&&onum(t.at);
+  const ver=v=>isO(v)&&str(v.name)&&v.name&&int(v.cents)&&Object.hasOwn(EVERY,v.every)&&day(v.anchor)&&oday(v.from)&&str(v.cat)&&str(v.src)&&str(v.sub)&&onum(v.owed)&&(v.every!=='twice'||int(v.day2)&&v.day2>0&&v.day2<32);
+  const ok={lists:(k,v)=>id(k)&&str(v.name)&&v.name&&onum(v.order),items:(k,v)=>id(k)&&str(v.text)&&v.text&&typeof v.list==='string'&&oday(v.due)&&onum(v.order),
+    notes:(k,v)=>id(k)&&typeof v.text==='string'&&v.text.length<=110000&&onum(v.at)&&onum(v.made),
+    bills:(k,v)=>id(k)&&Object.hasOwn(KIND,v.kind)&&Array.isArray(v.versions)&&v.versions.length&&v.versions.every(ver)&&(v.kind!=='card'||int(cur(v).owed))&&oday(v.end)&&oday(v.owedOn)&&onum(v.owedAt)&&str(v.cancel)&&str(v.note),
+    months:(k,v)=>mon(k)&&isO(v.tx)&&Object.entries(v.tx).every(([i,t])=>id(i)&&(t===null||row(t)&&t.date.slice(0,7)===k)),
+    overrides:(k,v)=>{const[a,b,c]=k.split('~');return id(a)&&day(b)&&!c&&(v.cents===undefined||int(v.cents))&&oday(v.date)&&str(v.name)&&str(v.note)},
+    balances:(k,v)=>mon(k)&&int(v.cents)&&str(v.note),categories:(k,v)=>id(k)&&str(v.name)&&int(v.limit)&&onum(v.order)};
+  const out={};for(const k of [...Object.keys(s),'lists','items']){const c=f.data[k]??{};if(!isO(c))return null;for(const[i,v]of Object.entries(c))if(!isO(v)||!ok[k](i,v))return null;out[k]=c}
+  // a backup from the earlier version holds lists: they come back as notes
+  const{lists,items,...data}=out;data.notes={...listNotes(lists,items),...data.notes};
+  return {data,made:day(f.made)?f.made:''}}
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),ALONE=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches;
+const hasData=()=>Object.values(s).some(c=>Object.keys(c).length);
+let ask=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;if(tab==='home')render()});addEventListener('appinstalled',()=>{ask=null;if(tab==='home')render()});
+const full=d=>`${+d.slice(5,7)}/${+d.slice(8)}/${d.slice(0,4)}`;
+function saveBackup(){noteSave();const t=today(),name=`organizer-backup-${t}.json`,text=JSON.stringify({app:'organizer',v:1,made:t,data:db.dump()}),file=new File([text],name,{type:'application/json'});
+  const done=()=>{meta('backup',t);close();render();toast('Backup made')};
+  if(IOS&&navigator.canShare?.({files:[file]}))return void navigator.share({files:[file]}).then(done).catch(e=>{if(e?.name!=='AbortError')toast('The backup was not saved. Try again.')});
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);done()}
+function loadAll(d){micOff();if(nd)clearTimeout(nd.tm);nd=null;for(const k in latest)delete latest[k];db.load(d)}
+const installCard=()=>ALONE||meta('later')?'':IOS?`<section style="margin:0 auto 20px"><h2>Before you start</h2><div class="row"><span class="g"><b>Add this to your Home Screen</b><small>In Safari, tap Share, then Add to Home Screen, and open it from the new icon. The icon keeps its own entries, so do this before typing anything here.</small></span><button class="ed" data-later>Not now</button></div></section>`
+  :ask?`<section style="margin:0 auto 20px"><h2>Before you start</h2><div class="row"><span class="g"><b>Install this app</b><small>It gets its own icon and works offline.</small></span><button class="ed" data-install>Install</button></div></section>`:'';
+const backupRow=()=>{const b=meta('backup'),old=hasData()&&(!b||D(today())-D(b)>30);return `<section><h2>Your entries</h2><button class="row" data-open="backup"><span class="g">Back up or restore<small class="${old?'red':''}">${b?'Last backup '+full(b):'No backup yet'}</small></span><span class="ed">Open</span></button><p class="cap" style="padding:8px 14px 0;margin:0">Saved only on this device, not online.</p></section>`};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if('later'in b.dataset){meta('later','1');render()}else if('install'in b.dataset&&ask){ask.prompt();ask=null;render()}});
 /* saving: one write at a time per document */
 const chain={};
 function note(t){$('note').textContent=t||'';$('note').hidden=!t}
@@ -231,10 +290,10 @@ home(){const t=today(),first=Object.keys(s.balances).sort()[0];const m=first&&fi
   const past=L.rows.filter(r=>r.date<=t),now=past.length?past[past.length-1].bal:L.open?.cents||0;
   const lim=cats().reduce((n,c)=>n+c.limit,0),by=budget(s,m),used=cats().reduce((n,c)=>n+(by[c.id]||0),0);
   const lastD=S(D(t)+14),soon=[...monthRows(s,t.slice(0,7)),...(lastD.slice(0,7)!==t.slice(0,7)?monthRows(s,lastD.slice(0,7)):[])].filter(r=>r.type!=='tx'&&r.kind!=='income'&&!r.skip&&r.date>=t&&r.date<=lastD);
-  return (L.open?`<div class="head"><h1 class="cap">Estimated balance at the end of ${mName(m)}</h1>${bigNum(L.end)}<div class="pair"><div><small>Balance ${m>t.slice(0,7)?'at the start':'today'}</small><b>${fmt(m>t.slice(0,7)?L.open.cents:now)}</b></div>${BUDGET?`<div><small>Left in budget</small><b class="${used>lim?'red':''}">${lim?fmt(lim-used):'Not set'}</b></div>`:''}</div></div>`
+  return installCard()+(L.open?`<div class="head"><h1 class="cap">Estimated balance at the end of ${mName(m)}</h1>${bigNum(L.end)}<div class="pair"><div><small>Balance ${m>t.slice(0,7)?'at the start':'today'}</small><b>${fmt(m>t.slice(0,7)?L.open.cents:now)}</b></div>${BUDGET?`<div><small>Left in budget</small><b class="${used>lim?'red':''}">${lim?fmt(lim-used):'Not set'}</b></div>`:''}</div></div>`
    :`<div><h1>My organizer</h1><p>Type the balance you are starting with, and this screen will show what is left each month.</p><button class="btn fill" data-go="monthly">Set starting balance</button></div>`)
   +(L.rows.length?(()=>{const T=totals(L.rows),card=L.rows.some(r=>(r.type==='due'||r.card)&&!r.skip),sav=L.rows.some(r=>(r.kind==='savings'||r.sub)&&!r.skip&&!r.on);return `<section><h2>${mName(m)} totals</h2><div class="row"><span class="g">Income</span><b class="num in">${T.in?fmt(T.in,1):fmt(0)}</b></div><div class="row"><span class="g">Expenses${card||sav?`<small>Includes ${[card&&'card payments',sav&&'savings'].filter(Boolean).join(' and ')}</small>`:''}</span><b class="num red">${T.out?fmt(-T.out,1):fmt(0)}</b></div><div class="row"><b class="g">${T.net<0?'More going out than coming in':T.net>0?'More coming in than going out':'Coming in and going out are equal'}</b><b class="num ${T.net<0?'red':''}">${fmt(Math.abs(T.net))}</b></div></section>`})():'')
-  +`<section><h2>Due in the next 14 days</h2>${soon.map(r=>`<button class="row" ${rowAt(r)}><span class="g">${esc(r.name)}<small class="${r.trial?'red':''}">${r.trial?'Trial ends, first charge ':''}${when(r.date)} · ${r.type==='due'?PAY:ED}</small></span><b class="num">${fmt(-r.cents)}</b></button>`).join('')||'<p class="dim">Nothing is due.</p>'}</section>`},
+  +`<section><h2>Due in the next 14 days</h2>${soon.map(r=>`<button class="row" ${rowAt(r)}><span class="g">${esc(r.name)}<small class="${r.trial?'red':''}">${r.trial?'Trial ends, first charge ':''}${when(r.date)} · ${r.type==='due'?PAY:ED}</small></span><b class="num">${fmt(-r.cents)}</b></button>`).join('')||'<p class="dim">Nothing is due.</p>'}</section>`+backupRow()},
 notes(){return nd?`<div class="nt" data-shell="n:${esc(nd.id)}"><div class="top"><button class="link" data-back>‹ All notes</button><div class="tools"><button id="n-mic" aria-label="Dictate" aria-pressed="false">${SVG('M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4')}</button><button id="n-pin" aria-label="Pin to top">${SVG('M9 3h6l-1 7 3 3H7l3-3zM12 13v8')}</button><button id="n-del" aria-label="Delete note">${SVG('M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14')}</button></div></div><small id="n-st" role="status"></small><input id="n-title" aria-label="Title" placeholder="Title" maxlength="200" autocomplete="off" enterkeyhint="next"><textarea id="n-text" aria-label="Note" maxlength="100000" placeholder="Start typing, or tap the microphone."></textarea></div>`
    :`<div data-shell="nl"><div class="head"><div class="top"><h1>Notes</h1><button class="btn" data-new>New note</button></div></div><input id="nq" type="search" aria-label="Search notes" placeholder="Search" autocomplete="off" enterkeyhint="search" value="${esc(nq)}"><div id="nl"></div></div>`},
 monthly(){const L=ledger(s,month),t=today(),T=totals(L.rows),card=L.rows.some(r=>(r.type==='due'||r.card)&&!r.skip),sav=L.rows.some(r=>(r.kind==='savings'||r.sub)&&!r.skip&&!r.on);let mark=false;const rows=L.rows.map(r=>{const sm=()=>`<small>${[r.type==='due'?'Amount due':r.card?'Card payment':r.type==='bill'&&r.kind!=='savings'?KIND[r.kind]:r.kind==='savings'||r.sub?'Savings'+(r.sub&&r.sub!==r.name?': '+esc(r.sub):''):'',r.skip?'skipped':r.changed?'changed this time':'',r.src?esc((r.on?'on ':'')+srcName(r.src)):'',BUDGET?esc(s.categories[r.cat]?.name||''):'',r.type==='due'?PAY:ED].filter(Boolean).join(' · ')}</small>`;let x='';if(!mark&&month===t.slice(0,7)&&r.date>t){mark=true;x='<div class="today">Still to come</div>'}
@@ -299,7 +358,7 @@ function micOff(){if(!mic)return;const m=mic;mic=null;m.quit.forEach(f=>f());if(
 // the direct microphone exists only in the desktop app and Chrome; on iPhone the keyboard's microphone key types into the note
 let micD=null;
 function dictate(){const b=$('n-text'),d=micD;if(mic){mic.d.stop().catch(()=>{});return}
-  if(!d){b.focus();toast('Tap the microphone key on your keyboard, then speak.');return}
+  if(!d){b.focus();toast(/Mobi|Android/.test(navigator.userAgent)||IOS?'Tap the microphone key on your keyboard, then speak.':'Use your computer’s own dictation, or type.');return}
   const gap=(a,z)=>a&&z&&!/\s$/.test(a)&&!/^[\s.,!?;:]/.test(z)?' ':'',m=mic={d,mute:false,quit:[]};let pre=b.value.slice(0,b.selectionStart),post=b.value.slice(b.selectionEnd),live=false;
   if(document.activeElement!==b&&b.selectionStart===0){pre=b.value;post=''}
   const set=t=>{const a=pre+gap(pre,t)+t;b.value=a+(t?gap(a,post):'')+post;b.setSelectionRange(a.length,a.length);noteText(b.value);grow();if(!post)view.scrollTop=view.scrollHeight;return a};
@@ -342,6 +401,12 @@ cat(id){const o={...s.categories[id]};del('categories/'+id);toast('Category dele
 occ(key){const p='overrides/'+key,o=s.overrides[key];if(o?.skip){const{skip,...x}=o;Object.keys(x).length?put(p,x):del(p);toast('Back in this month')}else{put(p,{...o,skip:true});toast('Skipped this time only','Undo',()=>o?put(p,o):del(p))}}
 };
 const O={
+backup(){show('Back up or restore',`<p style="margin:0">Your entries live only on this device. If you lose it, or clear its website data, a backup is the only way to get them back. Keep the file somewhere private, since it is not locked.</p><div class="acts">${btn('b-save','Save a backup','fill')+btn('b-load','Restore from a backup')}</div><input type="file" id="b-file" accept=".json,application/json" hidden>`);
+  on('b-save',saveBackup);on('b-load',()=>$('b-file').click());$('b-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const b=f.size<2e7?readBackup(await f.text().catch(()=>'')):null;if(!dlg.open)return;
+    if(!b){e.target.value='';dlg.querySelector('.err').textContent='That is not a working organizer backup. Nothing was changed.';return}
+    const n=k=>Object.keys(b.data[k]).length,tx=Object.values(b.data.months).reduce((c,m)=>c+Object.values(m.tx).filter(Boolean).length,0);
+    show('Replace your entries?',`<p style="margin:0">This backup${b.made?' from '+full(b.made):''} replaces everything on this device now. It holds:</p><p style="margin:0">Notes: ${n('notes')}<br>Expenses, repeating income and cards: ${n('bills')}<br>Transactions: ${tx}</p><div class="acts">${btn('b-go','Replace everything','warn')}</div>`);
+    on('b-go',()=>{noteSave();const old=db.dump();close();try{loadAll(b.data);toast('Backup restored','Undo',()=>loadAll(old))}catch{toast('There is not enough storage. Nothing was changed.')}})}},
 add(){show('Add',`<div class="acts">${btn('a-note','Note')+btn('a-buy','Purchase, income or savings')+btn('a-bill','Expense')+(cards().length?btn('a-pay','Credit card payment'):'')+btn('a-card','New credit card')}</div>`);
   on('a-note',()=>{close();noteGo()});on('a-buy',()=>open('tx'));on('a-bill',()=>open('bill'));on('a-card',()=>open('card'));on('a-pay',()=>open('pay'))},
 tx(id,m){if(id&&s.months[m]?.[id]?.card)return O.pay(id,m);const t=id&&s.months[m]?.[id],td=today(),base=tab==='monthly'||tab==='budget'?month:td.slice(0,7),fr=t?[]:frequent();
@@ -420,17 +485,12 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)noteSave();
 addEventListener('pagehide',()=>noteSave());
 /* data */
 function boot(d){d=d||{};if(d.tab){tab=d.tab==='lists'?'notes':V[d.tab]?d.tab:'home';month=d.month||month;nd=d.nd||null;nq=d.nq||'';pending=d.sheet?d:null}else if(V[location.hash.slice(1)])tab=location.hash.slice(1);
-  const slow=setTimeout(()=>note(ready?'Your entries may be out of date. Still trying to connect.':'Your saved entries can’t be reached yet. Still trying.'),10000);
-  const dead=()=>{clearTimeout(slow);note('The connection to your saved entries stopped. Close the app and open it again.')};
-  if(window.claude?.use)window.claude.use('dictation').then(x=>micD=x,()=>{});
-  (window.claude?.use?window.claude.use('db'):Promise.resolve(null)).then(x=>{db=x;if(!db){clearTimeout(slow);view.innerHTML='<h1>Saved entries are not available here</h1><p>Open this page in Claude while signed in to your account.</p>';return}
+  try{db=localDb()}catch{view.innerHTML='<h1>This browser is not saving anything</h1><p>Turn off private browsing, or allow this website to store data, then open the page again.</p>';return}
     for(const k of Object.keys(s))db.collection(k).onSnapshot(q=>{const o={};for(const x of q.docs){const v=x.data();o[x.id]=k==='months'?v.tx||{}:v}s[k]=o;if(k==='notes'&&nd&&o[nd.id])nd.seen=true;stale[k]=q.metadata.fromCache;if(!(q.empty&&stale[k]))got[k]=1;
       const all=Object.keys(s);if(all.every(n=>got[n])){const f=!ready;ready=true;render();if(f&&nd?.dirty)noteSave();if(f&&pending){open(...pending.sheet);for(const[i,v]of Object.entries(pending.vals||{})){const e=$(i);if(e)typeof v==='boolean'?e.checked=v:e.value=v}dlg.querySelector('form')?.onchange?.();pending=null}}
-      if(all.every(n=>got[n]&&!stale[n])){clearTimeout(slow);note('')}},dead)}).catch(dead)}
-// icon of the installed desktop app: blue planner on yellow (Eric, 2026-12-31)
-window.claude?.use?.('desktop').then(d=>d?.app?.dock.setIcon('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAMAAABrrFhUAAABgFBMVEX+0AAqO/4ZJcP9/f8AAAD6zAP+iQAAt4T+O1s2RvobMf6UhYAbLf6TnP///wApMbb4NWQKGtH/0QD/qgD+qwH/vQD+hi3/0gCNe2L/0QD/0QD/0QCAxEH/zgD/fwD/zQD/zgD/0QDq7P/R1P//0wD+RVX+tgcRuntodP//zAD/zgD/4QB4g//YtiawmEqWhnj/ygDIzP9BS+RNVNJOXP9baP92aniFjv+UxTfDp0bVzBX/lQAuu22YoP9jY7hzwkmIfI+YhVqnk2r/mQD/lSP/zwD/5QC6oVGyyCj/Vkr/dzcdJ70nNN5MS5xSUJVfwVNoYIR8dZy6nT2xuP//L2PivCIArpU/Qqd6u0+ijFOgjnK9oDu8wf/LrD/e4P/xRGH/az//YEUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABMMgsKAAAAgHRSTlP+////AP7//////////wH///+xA/8F/yj/RJHP/7cCSXBy//8Q/////w2K//////8t////////////////////////Bf/eCv///////////////////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAILeLpYAAAn4SURBVHja7ZwJV9u6EscnIIXYBDcRpK7tkgUCJYS1tLeFctvb/bZ3X99yl/fe9/8ST7YDibNgy1ISydK059DTJq7+P8+M5BnJgLKZ03DCHx9cr+2TAKS0gPhtz/0wMtwMBtnVd72OrNKTGDpeNzuDDACc8EJuh8TXx+FvjOUTTscUjS0y0nFvRs4LYJNepBurx9Evye12kKRD/cDZ5AQQyj/zY8AYlLHBYP2zdASQ5vweGWBVzOIhEy8tECCDfPXU36ardASzAVDXcYm66ocMiBuJYQRAoTV8AKy0/MHkAH5jthPMAEA/3goUv/sjXhC0IknZATjobSFu/4gTvJ1BYCqABjoryu0fOsEZlZUNAJ05W4WSP0DQilY16QBouugUTn8kqDMtFU4AaDpNv4D6I0k+FZcGwEEO6RdRf0igT5yJVAjj/t8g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')).catch(()=>{});
-const hot=window.claude?.hot;
-hot?.snapshot?.(()=>({tab,month,nq,nd:nd&&{id:nd.id,text:nd.text,first:nd.first,at:nd.at,made:nd.made,pin:nd.pin,seen:nd.seen,dirty:nd.dirty},sheet,vals:Object.fromEntries([...dlg.querySelectorAll('input,select,textarea')].map(e=>[e.id,/checkbox|radio/.test(e.type)?e.checked:e.value]))}));
-hot?.ready?hot.ready(boot):boot(hot?.data);
+      })}
+boot();
+navigator.storage?.persist?.().catch(()=>{});
+if('serviceWorker'in navigator&&isSecureContext)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script></body></html>
